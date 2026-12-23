@@ -6,3 +6,6 @@ node_modules
 *.db.bak
 scratch/
 uploads/
+.vercel
+.env*
+TEST_ACCOUNTS.local.md
