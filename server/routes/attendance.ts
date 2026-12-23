@@ -82,8 +82,7 @@ router.get("/my-records", authenticateToken, requireRole(["student"]), async (re
       .innerJoin(attendanceSessions, eq(attendanceRecords.sessionId, attendanceSessions.id))
       .innerJoin(courses, eq(attendanceSessions.courseId, courses.id))
       .where(eq(attendanceRecords.studentId, req.user!.id))
-      .orderBy(desc(attendanceRecords.timestamp))
-      .all();
+      .orderBy(desc(attendanceRecords.timestamp));
 
     const formatted = records.map((r) => ({
       ...r,
@@ -109,8 +108,7 @@ router.get("/my-summary", authenticateToken, requireRole(["student"]), async (re
       })
       .from(enrollments)
       .innerJoin(courses, eq(enrollments.courseId, courses.id))
-      .where(eq(enrollments.studentId, req.user!.id))
-      .all();
+      .where(eq(enrollments.studentId, req.user!.id));
 
     const courseStats: any[] = [];
     let overallPresent = 0;
@@ -123,8 +121,7 @@ router.get("/my-summary", authenticateToken, requireRole(["student"]), async (re
       const sessions = await db
         .select()
         .from(attendanceSessions)
-        .where(eq(attendanceSessions.courseId, enrollment.courseId))
-        .all();
+        .where(eq(attendanceSessions.courseId, enrollment.courseId));
 
       const sessionIds = sessions.map((s) => s.id);
       let records: typeof attendanceRecords.$inferSelect[] = [];
@@ -137,8 +134,7 @@ router.get("/my-summary", authenticateToken, requireRole(["student"]), async (re
               eq(attendanceRecords.studentId, req.user!.id),
               inArray(attendanceRecords.sessionId, sessionIds)
             )
-          )
-          .all();
+          );
       }
 
       const presentCount = records.filter((r) => r.status === "present").length;
@@ -199,7 +195,7 @@ router.post("/correction-request", authenticateToken, requireRole(["student"]), 
       return res.status(400).json({ error: "Attendance Record ID and reason are required." });
     }
 
-    const record = await db
+    const [record] = await db
       .select()
       .from(attendanceRecords)
       .where(
@@ -208,14 +204,14 @@ router.post("/correction-request", authenticateToken, requireRole(["student"]), 
           eq(attendanceRecords.studentId, req.user!.id)
         )
       )
-      .get();
+      .limit(1);
 
     if (!record) {
       return res.status(404).json({ error: "Attendance record not found or not owned by you." });
     }
 
     // Check existing pending request
-    const existing = await db
+    const [existing] = await db
       .select()
       .from(correctionRequests)
       .where(
@@ -224,7 +220,7 @@ router.post("/correction-request", authenticateToken, requireRole(["student"]), 
           eq(correctionRequests.status, "pending")
         )
       )
-      .get();
+      .limit(1);
 
     if (existing) {
       return res.status(400).json({ error: "A correction request is already pending review for this record." });
@@ -265,7 +261,12 @@ router.post("/correction-request", authenticateToken, requireRole(["student"]), 
 // Faculty/Admin: Pending Review queue
 router.get("/pending-reviews", authenticateToken, requireRole(["faculty", "admin"]), async (req, res) => {
   try {
-    let query = db
+    const whereCondition =
+      req.user!.role === "faculty"
+        ? and(eq(attendanceRecords.status, "pending_review"), eq(courses.facultyId, req.user!.id))
+        : eq(attendanceRecords.status, "pending_review");
+
+    const records = await db
       .select({
         id: attendanceRecords.id,
         sessionId: attendanceRecords.sessionId,
@@ -292,20 +293,9 @@ router.get("/pending-reviews", authenticateToken, requireRole(["faculty", "admin
       .leftJoin(studentProfiles, eq(users.id, studentProfiles.userId))
       .innerJoin(attendanceSessions, eq(attendanceRecords.sessionId, attendanceSessions.id))
       .innerJoin(courses, eq(attendanceSessions.courseId, courses.id))
-      .where(eq(attendanceRecords.status, "pending_review"))
+      .where(whereCondition)
       .orderBy(desc(attendanceRecords.timestamp));
 
-    if (req.user!.role === "faculty") {
-      const records = await query.where(and(eq(attendanceRecords.status, "pending_review"), eq(courses.facultyId, req.user!.id))).all();
-      return res.json({
-        reviews: records.map((r) => ({
-          ...r,
-          flaggedReasons: r.flaggedReasons ? JSON.parse(r.flaggedReasons) : [],
-        })),
-      });
-    }
-
-    const records = await query.all();
     res.json({
       reviews: records.map((r) => ({
         ...r,
@@ -320,7 +310,7 @@ router.get("/pending-reviews", authenticateToken, requireRole(["faculty", "admin
 // Faculty/Admin: Review decision on flagged record
 router.post("/reviews/:recordId/decision", authenticateToken, requireRole(["faculty", "admin"]), async (req, res) => {
   try {
-    const { recordId } = req.params;
+    const recordId = String(req.params.recordId);
     const { decision, reason } = req.body; // decision: 'present' | 'late' | 'rejected'
 
     if (!["present", "late", "rejected"].includes(decision)) {
@@ -331,13 +321,13 @@ router.post("/reviews/:recordId/decision", authenticateToken, requireRole(["facu
       return res.status(400).json({ error: "A documented rationale/reason is required for auditing." });
     }
 
-    const record = await db.select().from(attendanceRecords).where(eq(attendanceRecords.id, recordId)).get();
+    const [record] = await db.select().from(attendanceRecords).where(eq(attendanceRecords.id, recordId)).limit(1);
     if (!record) {
       return res.status(404).json({ error: "Attendance record not found." });
     }
 
-    const session = await db.select().from(attendanceSessions).where(eq(attendanceSessions.id, record.sessionId)).get();
-    const course = session ? await db.select().from(courses).where(eq(courses.id, session.courseId)).get() : null;
+    const [session] = await db.select().from(attendanceSessions).where(eq(attendanceSessions.id, record.sessionId)).limit(1);
+    const [course] = session ? await db.select().from(courses).where(eq(courses.id, session.courseId)).limit(1) : [null];
 
     if (req.user!.role === "faculty" && course?.facultyId !== req.user!.id) {
       return res.status(403).json({ error: "Forbidden: You are not assigned to this course." });
@@ -352,8 +342,7 @@ router.post("/reviews/:recordId/decision", authenticateToken, requireRole(["facu
         correctionReason: reason.trim(),
         correctedAt: now,
       })
-      .where(eq(attendanceRecords.id, recordId))
-      .run();
+      .where(eq(attendanceRecords.id, recordId));
 
     await logAudit(
       req.user!,
@@ -397,8 +386,7 @@ router.get("/corrections", authenticateToken, requireRole(["faculty", "admin"]),
       .innerJoin(users, eq(correctionRequests.studentId, users.id))
       .innerJoin(attendanceSessions, eq(correctionRequests.sessionId, attendanceSessions.id))
       .innerJoin(courses, eq(attendanceSessions.courseId, courses.id))
-      .orderBy(desc(correctionRequests.createdAt))
-      .all();
+      .orderBy(desc(correctionRequests.createdAt));
 
     res.json({ requests });
   } catch (err: any) {
@@ -409,14 +397,14 @@ router.get("/corrections", authenticateToken, requireRole(["faculty", "admin"]),
 // Faculty/Admin: Approve or Reject correction request
 router.post("/corrections/:id/decision", authenticateToken, requireRole(["faculty", "admin"]), async (req, res) => {
   try {
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { decision, comment } = req.body; // decision: 'approved' | 'rejected'
 
     if (!["approved", "rejected"].includes(decision)) {
       return res.status(400).json({ error: "Decision must be 'approved' or 'rejected'." });
     }
 
-    const request = await db.select().from(correctionRequests).where(eq(correctionRequests.id, id)).get();
+    const [request] = await db.select().from(correctionRequests).where(eq(correctionRequests.id, id)).limit(1);
     if (!request) {
       return res.status(404).json({ error: "Correction request not found." });
     }
@@ -431,8 +419,7 @@ router.post("/corrections/:id/decision", authenticateToken, requireRole(["facult
         reviewerComment: comment || null,
         reviewedAt: now,
       })
-      .where(eq(correctionRequests.id, id))
-      .run();
+      .where(eq(correctionRequests.id, id));
 
     if (decision === "approved") {
       await db
@@ -443,8 +430,7 @@ router.post("/corrections/:id/decision", authenticateToken, requireRole(["facult
           correctionReason: `Approved student correction request: ${request.reason}`,
           correctedAt: now,
         })
-        .where(eq(attendanceRecords.id, request.attendanceRecordId))
-        .run();
+        .where(eq(attendanceRecords.id, request.attendanceRecordId));
     }
 
     await logAudit(
@@ -479,17 +465,17 @@ router.post("/manual-override", authenticateToken, requireRole(["faculty", "admi
       return res.status(400).json({ error: "Invalid status value." });
     }
 
-    const record = await db.select().from(attendanceRecords).where(eq(attendanceRecords.id, recordId)).get();
+    const [record] = await db.select().from(attendanceRecords).where(eq(attendanceRecords.id, recordId)).limit(1);
     if (!record) {
       return res.status(404).json({ error: "Attendance record not found." });
     }
 
     // Verify instructor authorization for this session
-    const session = await db
+    const [session] = await db
       .select()
       .from(attendanceSessions)
       .where(eq(attendanceSessions.id, record.sessionId))
-      .get();
+      .limit(1);
 
     if (req.user!.role === "faculty") {
       if (!session || session.facultyId !== req.user!.id) {
@@ -506,8 +492,7 @@ router.post("/manual-override", authenticateToken, requireRole(["faculty", "admi
         correctionReason: reason.trim(),
         correctedAt: now,
       })
-      .where(eq(attendanceRecords.id, recordId))
-      .run();
+      .where(eq(attendanceRecords.id, recordId));
 
     await logAudit(
       req.user!,
@@ -518,7 +503,7 @@ router.post("/manual-override", authenticateToken, requireRole(["faculty", "admi
       req
     );
 
-    const updated = await db.select().from(attendanceRecords).where(eq(attendanceRecords.id, recordId)).get();
+    const [updated] = await db.select().from(attendanceRecords).where(eq(attendanceRecords.id, recordId)).limit(1);
     res.json({ success: true, record: updated });
   } catch (err: any) {
     console.error("Manual override error:", err);

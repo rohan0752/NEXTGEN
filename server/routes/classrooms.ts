@@ -10,7 +10,7 @@ const router = Router();
 // List all classrooms
 router.get("/", authenticateToken, async (req, res) => {
   try {
-    const list = await db.select().from(classrooms).all();
+    const list = await db.select().from(classrooms);
     res.json({ classrooms: list });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to fetch classrooms." });
@@ -58,9 +58,10 @@ router.post("/", authenticateToken, requireRole(["admin"]), async (req, res) => 
 // Admin/Faculty: Update classroom coordinates or geofence radius
 router.put("/:id", authenticateToken, requireRole(["admin", "faculty"]), async (req, res) => {
   try {
+    const classroomId = String(req.params.id);
     const { name, building, floor, latitude, longitude, geofenceRadiusMeters, isActive } = req.body;
 
-    const existing = await db.select().from(classrooms).where(eq(classrooms.id, req.params.id)).get();
+    const [existing] = await db.select().from(classrooms).where(eq(classrooms.id, classroomId)).limit(1);
     if (!existing) {
       return res.status(404).json({ error: "Classroom not found." });
     }
@@ -77,14 +78,13 @@ router.put("/:id", authenticateToken, requireRole(["admin", "faculty"]), async (
           geofenceRadiusMeters !== undefined ? Number(geofenceRadiusMeters) : existing.geofenceRadiusMeters,
         isActive: isActive !== undefined ? Boolean(isActive) : existing.isActive,
       })
-      .where(eq(classrooms.id, req.params.id))
-      .run();
+      .where(eq(classrooms.id, classroomId));
 
     await logAudit(
       req.user!,
       "CLASSROOM_UPDATE",
       "Classroom",
-      req.params.id,
+      classroomId,
       `Updated geofence for classroom ${existing.code} (Lat: ${latitude ?? existing.latitude}, Lng: ${longitude ?? existing.longitude}, Radius: ${geofenceRadiusMeters ?? existing.geofenceRadiusMeters}m).`,
       req
     );

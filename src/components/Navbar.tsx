@@ -2,19 +2,26 @@ import React, { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { ShieldCheck, LogOut, UserCheck, ChevronDown, Sparkles, Building2, GraduationCap, ShieldAlert } from "lucide-react";
 
-export const Navbar: React.FC<{ activeTab?: string; onTabChange?: (tab: string) => void }> = () => {
+export const Navbar: React.FC<{
+  activeTab?: string;
+  onTabChange?: (tab: string) => void;
+  activeDashboard?: "student" | "faculty" | "admin";
+  onSwitchDashboard?: (role: "student" | "faculty" | "admin") => void;
+}> = ({ activeDashboard, onSwitchDashboard }) => {
   const { user, logout, demoAccounts, quickLogin } = useAuth();
   const [showDemoMenu, setShowDemoMenu] = useState(false);
 
   if (!user) return null;
 
   const roleColors: Record<string, string> = {
+    owner: "bg-amber-100 text-amber-900 border-amber-300",
     admin: "bg-purple-100 text-purple-800 border-purple-200",
     faculty: "bg-blue-100 text-blue-800 border-blue-200",
     student: "bg-emerald-100 text-emerald-800 border-emerald-200",
   };
 
   const roleLabels: Record<string, string> = {
+    owner: "Project Owner",
     admin: "Administrator",
     faculty: "Faculty Member",
     student: "Enrolled Student",
@@ -46,6 +53,26 @@ export const Navbar: React.FC<{ activeTab?: string; onTabChange?: (tab: string) 
 
           {/* Right Action Controls */}
           <div className="flex items-center gap-3">
+            {/* Owner Dashboard Switcher */}
+            {user.role === "owner" && onSwitchDashboard && (
+              <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200">
+                {(["admin", "faculty", "student"] as const).map((viewRole) => (
+                  <button
+                    key={viewRole}
+                    type="button"
+                    onClick={() => onSwitchDashboard(viewRole)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-bold capitalize transition-all cursor-pointer ${
+                      activeDashboard === viewRole
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {viewRole}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Quick Demo Switcher */}
             <div className="relative">
               <button

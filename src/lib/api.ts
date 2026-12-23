@@ -25,6 +25,26 @@ function getToken(): string | null {
   return token;
 }
 
+function extractErrorMessage(val: unknown): string {
+  if (!val) return "";
+  if (typeof val === "string") return val.trim();
+  if (val instanceof Error) return val.message;
+  if (typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    const nested = obj.error ?? obj.message ?? obj.details ?? obj.msg;
+    if (nested && nested !== val) {
+      const extracted = extractErrorMessage(nested);
+      if (extracted) return extracted;
+    }
+    try {
+      return JSON.stringify(val);
+    } catch {
+      return "Unexpected error response from server.";
+    }
+  }
+  return String(val);
+}
+
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers = new Headers(options.headers || {});
@@ -97,7 +117,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   if (!response.ok) {
     let errorMsg = "";
     if (data && typeof data === "object") {
-      errorMsg = data.error || data.message || data.details;
+      errorMsg = extractErrorMessage(data.error ?? data.message ?? data.details ?? data);
     }
 
     if (!errorMsg) {
@@ -173,8 +193,27 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ email, password }),
       }),
-    register: (data: { fullName: string; email: string; password: string; role?: string }) =>
+    register: (data: {
+      fullName: string;
+      email: string;
+      password: string;
+      confirmPassword?: string;
+      studentIdNumber?: string;
+      department?: string;
+      section?: string;
+      academicYear?: string;
+    }) =>
       request<{ success: boolean; token: string; user: User }>("/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ ...data, role: "student" }),
+      }),
+    forgotPassword: (email: string) =>
+      request<{ success: boolean; message: string }>("/auth/forgot-password", {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      }),
+    resetPassword: (data: { token: string; newPassword: string; confirmPassword: string }) =>
+      request<{ success: boolean; message: string }>("/auth/reset-password", {
         method: "POST",
         body: JSON.stringify(data),
       }),

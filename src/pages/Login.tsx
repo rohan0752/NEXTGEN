@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useAuth } from "../context/AuthContext";
+import { api } from "../lib/api";
 import {
   ShieldCheck,
   Lock,
@@ -14,58 +15,122 @@ import {
   CheckCircle,
   UserPlus,
   LogIn,
+  KeyRound,
 } from "lucide-react";
 import { DemoAccount } from "../types";
 
 export const Login: React.FC = () => {
-  const { login, register, quickLogin, demoAccounts, isLoading } = useAuth();
-  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const { login, register, demoAccounts, isLoading } = useAuth();
+  const [authMode, setAuthMode] = useState<"login" | "register" | "forgot" | "reset">("login");
 
   // Login & Register Form fields
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [fullName, setFullName] = useState("");
-  const [role, setRole] = useState<"student" | "faculty" | "admin">("student");
+  const [studentIdNumber, setStudentIdNumber] = useState("");
+  const [department, setDepartment] = useState("Computer Science & Engineering");
+  const [academicYear, setAcademicYear] = useState("Semester 1 (2025-2026)");
+  const [resetToken, setResetToken] = useState("");
 
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setSuccessMsg(null);
 
     if (authMode === "login") {
       if (!email.trim() || !password) {
-        setError("Please enter both your institutional email and password.");
+        setError("Please enter both your institutional email (or ID) and password.");
         return;
       }
       setSubmitting(true);
       try {
         await login(email.trim(), password);
       } catch (err: any) {
-        setError(err.message || "Failed to sign in. Please verify your credentials.");
+        setError(err?.message || "Failed to sign in. Please verify your credentials.");
       } finally {
         setSubmitting(false);
       }
-    } else {
-      // Register validation
+    } else if (authMode === "register") {
       if (!fullName.trim()) {
         setError("Please enter your full name.");
         return;
       }
-      if (!email.trim()) {
-        setError("Please enter an institutional email address.");
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!email.trim() || !emailRegex.test(email.trim())) {
+        setError("Please enter a valid institutional email address.");
         return;
       }
-      if (!password || password.length < 6) {
-        setError("Password must be at least 6 characters long.");
+      if (!password || password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+        setError("Password must be at least 8 characters long and include both letters and numbers.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Password and confirm password do not match.");
         return;
       }
       setSubmitting(true);
       try {
-        await register(fullName.trim(), email.trim(), password, role);
+        await register({
+          fullName: fullName.trim(),
+          email: email.trim(),
+          password,
+          confirmPassword,
+          studentIdNumber: studentIdNumber.trim() || undefined,
+          department: department.trim() || "Computer Science & Engineering",
+          academicYear: academicYear.trim() || "Semester 1 (2025-2026)",
+        });
       } catch (err: any) {
-        setError(err.message || "Failed to create account. Please try again.");
+        setError(err?.message || "Failed to create student account. Please try again.");
+      } finally {
+        setSubmitting(false);
+      }
+    } else if (authMode === "forgot") {
+      if (!email.trim()) {
+        setError("Please enter your institutional email address.");
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await api.auth.forgotPassword(email.trim());
+        setSuccessMsg(res.message);
+        setAuthMode("reset");
+      } catch (err: any) {
+        setError(err?.message || "Failed to request password reset.");
+      } finally {
+        setSubmitting(false);
+      }
+    } else if (authMode === "reset") {
+      if (!resetToken.trim()) {
+        setError("Please enter the password reset token.");
+        return;
+      }
+      if (!password || password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+        setError("New password must be at least 8 characters long and include both letters and numbers.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match.");
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await api.auth.resetPassword({
+          token: resetToken.trim(),
+          newPassword: password,
+          confirmPassword,
+        });
+        setSuccessMsg(res.message);
+        setPassword("");
+        setConfirmPassword("");
+        setResetToken("");
+        setAuthMode("login");
+      } catch (err: any) {
+        setError(err?.message || "Failed to reset password.");
       } finally {
         setSubmitting(false);
       }
@@ -121,9 +186,10 @@ export const Login: React.FC = () => {
               onClick={() => {
                 setAuthMode("login");
                 setError(null);
+                setSuccessMsg(null);
               }}
               className={`flex-1 flex items-center justify-center gap-2 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                authMode === "login"
+                authMode === "login" || authMode === "forgot" || authMode === "reset"
                   ? "bg-white text-indigo-600 shadow-sm"
                   : "text-slate-600 hover:text-slate-900"
               }`}
@@ -136,6 +202,7 @@ export const Login: React.FC = () => {
               onClick={() => {
                 setAuthMode("register");
                 setError(null);
+                setSuccessMsg(null);
               }}
               className={`flex-1 flex items-center justify-center gap-2 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
                 authMode === "register"
@@ -144,7 +211,7 @@ export const Login: React.FC = () => {
               }`}
             >
               <UserPlus className="w-3.5 h-3.5" />
-              Create Account (Register)
+              Student Registration
             </button>
           </div>
 
@@ -157,6 +224,13 @@ export const Login: React.FC = () => {
                   Session token captured. Sign in with your student account (or click <strong>Alex Rivers</strong> below) to immediately verify attendance.
                 </p>
               </div>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="mb-6 p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-3 text-emerald-900 text-sm animate-in fade-in">
+              <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <p className="text-xs text-emerald-800">{successMsg}</p>
             </div>
           )}
 
@@ -193,78 +267,147 @@ export const Login: React.FC = () => {
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                {authMode === "login" ? "Institutional Email or Student ID" : "Institutional Email"}
-              </label>
-              <div className="relative rounded-lg shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                  <Mail className="h-4 w-4" />
-                </div>
-                <input
-                  type={authMode === "login" ? "text" : "email"}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={authMode === "login" ? "name@campusverify.edu or STU-..." : "name@campusverify.edu"}
-                  required
-                  className="block w-full pl-10 pr-3 py-2.5 sm:text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-colors"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Password {authMode === "register" && "(Min. 6 Characters)"}
-              </label>
-              <div className="relative rounded-lg shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-                  <Lock className="h-4 w-4" />
-                </div>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  required
-                  className="block w-full pl-10 pr-3 py-2.5 sm:text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-colors"
-                />
-              </div>
-            </div>
-
-            {authMode === "register" && (
+            {(authMode === "login" || authMode === "register" || authMode === "forgot") && (
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Institutional Role
+                  {authMode === "login" ? "Institutional Email or Student ID" : "Institutional Email"}
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setRole("student")}
-                    className={`py-2 px-3 text-xs font-bold rounded-lg border text-center transition cursor-pointer flex flex-col items-center gap-1 ${
-                      role === "student"
-                        ? "bg-indigo-50 border-indigo-600 text-indigo-700"
-                        : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    <GraduationCap className="w-4 h-4" />
-                    Student
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRole("faculty")}
-                    className={`py-2 px-3 text-xs font-bold rounded-lg border text-center transition cursor-pointer flex flex-col items-center gap-1 ${
-                      role === "faculty"
-                        ? "bg-indigo-50 border-indigo-600 text-indigo-700"
-                        : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    <UserCheck className="w-4 h-4" />
-                    Faculty
-                  </button>
+                <div className="relative rounded-lg shadow-sm">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <Mail className="h-4 w-4" />
+                  </div>
+                  <input
+                    type={authMode === "login" ? "text" : "email"}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder={authMode === "login" ? "name@campusverify.edu or STU-..." : "name@campusverify.edu"}
+                    required
+                    className="block w-full pl-10 pr-3 py-2.5 sm:text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-colors"
+                  />
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1.5">
-                  {role === "student" && "Students can scan QR codes, verify attendance, and view academic records."}
-                  {role === "faculty" && "Faculty can launch live dynamic QR sessions and review student attendance."}
+              </div>
+            )}
+
+            {authMode === "reset" && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Password Reset Token
+                </label>
+                <div className="relative rounded-lg shadow-sm">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <KeyRound className="h-4 w-4" />
+                  </div>
+                  <input
+                    type="text"
+                    value={resetToken}
+                    onChange={(e) => setResetToken(e.target.value)}
+                    placeholder="Paste your reset token"
+                    required
+                    className="block w-full pl-10 pr-3 py-2.5 sm:text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-colors"
+                  />
+                </div>
+              </div>
+            )}
+
+            {authMode !== "forgot" && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    {authMode === "reset" ? "New Password (Min. 8 Chars, Letters & Numbers)" : authMode === "register" ? "Password (Min. 8 Chars, Letters & Numbers)" : "Password"}
+                  </label>
+                  {authMode === "login" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode("forgot");
+                        setError(null);
+                        setSuccessMsg(null);
+                      }}
+                      className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative rounded-lg shadow-sm">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <Lock className="h-4 w-4" />
+                  </div>
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    required
+                    className="block w-full pl-10 pr-3 py-2.5 sm:text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-colors"
+                  />
+                </div>
+              </div>
+            )}
+
+            {(authMode === "register" || authMode === "reset") && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Confirm Password
+                </label>
+                <div className="relative rounded-lg shadow-sm">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <Lock className="h-4 w-4" />
+                  </div>
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter your password"
+                    required
+                    className="block w-full pl-10 pr-3 py-2.5 sm:text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-colors"
+                  />
+                </div>
+              </div>
+            )}
+
+            {authMode === "register" && (
+              <div className="space-y-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                      Student ID / Enrollment No.
+                    </label>
+                    <input
+                      type="text"
+                      value={studentIdNumber}
+                      onChange={(e) => setStudentIdNumber(e.target.value)}
+                      placeholder="Optional (auto-assigned if blank)"
+                      className="block w-full px-3 py-2 sm:text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-colors"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                      Semester / Academic Year
+                    </label>
+                    <input
+                      type="text"
+                      value={academicYear}
+                      onChange={(e) => setAcademicYear(e.target.value)}
+                      placeholder="e.g. Semester 1 (2025-2026)"
+                      className="block w-full px-3 py-2 sm:text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-colors"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Department / Program
+                  </label>
+                  <input
+                    type="text"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    placeholder="e.g. Computer Science & Engineering"
+                    className="block w-full px-3 py-2 sm:text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-600 focus:border-indigo-600 transition-colors"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  Public registration creates a <strong>Student</strong> account. Faculty and Administrator accounts are provisioned by Administration.
                 </p>
               </div>
             )}
@@ -277,15 +420,49 @@ export const Login: React.FC = () => {
               {submitting
                 ? authMode === "login"
                   ? "Authenticating Session..."
-                  : "Creating Institutional Account..."
+                  : authMode === "register"
+                  ? "Creating Student Account..."
+                  : "Processing Request..."
                 : authMode === "login"
                 ? "Sign in to Dashboard"
-                : "Register & Open Dashboard"}
+                : authMode === "register"
+                ? "Register Student Account"
+                : authMode === "forgot"
+                ? "Request Password Reset Token"
+                : "Reset Password"}
               <ArrowRight className="w-4 h-4" />
             </button>
+
+            {(authMode === "forgot" || authMode === "reset") && (
+              <div className="flex items-center justify-between text-xs pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("login");
+                    setError(null);
+                  }}
+                  className="font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Back to Sign In
+                </button>
+                {authMode === "forgot" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("reset");
+                      setError(null);
+                    }}
+                    className="font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                  >
+                    Already have a reset token?
+                  </button>
+                )}
+              </div>
+            )}
           </form>
 
-          {/* Demonstration Credentials Reference */}
+          {/* Demonstration Credentials Reference (only shown in local development when configured) */}
+          {demoAccounts.length > 0 && (
           <div className="mt-8 pt-6 border-t border-slate-200">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 uppercase tracking-wider">
@@ -355,6 +532,7 @@ export const Login: React.FC = () => {
               })}
             </div>
           </div>
+          )}
 
           {/* System Capabilities Pills */}
           <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-500">

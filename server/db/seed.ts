@@ -21,7 +21,7 @@ export async function seedDatabase() {
   await initDb();
 
   console.log("Checking if database already has users...");
-  const existingUsers = await db.select().from(users).all();
+  const existingUsers = await db.select().from(users);
   if (existingUsers.length > 0) {
     console.log(`Database already seeded with ${existingUsers.length} users. Skipping seed.`);
     return;

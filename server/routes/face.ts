@@ -9,10 +9,21 @@ import { authenticateToken, requireRole, logAudit } from "../middleware/auth.js"
 
 const router = Router();
 
-// Ensure upload folder exists
-const uploadDir = path.resolve(process.cwd(), "uploads", "reference_faces");
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
+// Ensure upload folder exists (fall back to /tmp on read-only serverless filesystems)
+let uploadDir = path.resolve(process.cwd(), "uploads", "reference_faces");
+try {
+  if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+  }
+} catch {
+  uploadDir = path.join("/tmp", "campusverify-uploads", "reference_faces");
+  try {
+    if (!fs.existsSync(uploadDir)) {
+      fs.mkdirSync(uploadDir, { recursive: true });
+    }
+  } catch {
+    // Ignore if filesystem is unavailable
+  }
 }
 
 // Multer storage for secure reference photos
@@ -47,7 +58,7 @@ router.post("/consent", authenticateToken, requireRole(["student"]), async (req,
   try {
     const { consent } = req.body;
 
-    const profile = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, req.user!.id)).get();
+    const [profile] = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, req.user!.id)).limit(1);
     if (!profile) {
       return res.status(404).json({ error: "Student profile not found." });
     }
@@ -59,8 +70,7 @@ router.post("/consent", authenticateToken, requireRole(["student"]), async (req,
         biometricConsent: Boolean(consent),
         biometricConsentDate: consent ? now : null,
       })
-      .where(eq(studentProfiles.userId, req.user!.id))
-      .run();
+      .where(eq(studentProfiles.userId, req.user!.id));
 
     await logAudit(
       req.user!,
@@ -93,7 +103,7 @@ router.get("/status", authenticateToken, async (req, res) => {
       return res.status(403).json({ error: "Forbidden: You cannot inspect other students' biometric status." });
     }
 
-    const profile = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, targetUserId)).get();
+    const [profile] = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, targetUserId)).limit(1);
     if (!profile) {
       return res.status(404).json({ error: "Student profile not found." });
     }
@@ -114,7 +124,7 @@ router.post("/enroll", authenticateToken, upload.single("referenceImage"), async
   try {
     const targetUserId = req.body.studentId && req.user!.role === "admin" ? req.body.studentId : req.user!.id;
 
-    const profile = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, targetUserId)).get();
+    const [profile] = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, targetUserId)).limit(1);
     if (!profile) {
       return res.status(404).json({ error: "Student profile not found." });
     }
@@ -149,8 +159,7 @@ router.post("/enroll", authenticateToken, upload.single("referenceImage"), async
         referenceFacePath: imagePath,
         faceEmbedding: embeddingJson || profile.faceEmbedding,
       })
-      .where(eq(studentProfiles.userId, targetUserId))
-      .run();
+      .where(eq(studentProfiles.userId, targetUserId));
 
     await logAudit(
       req.user!,
@@ -177,7 +186,7 @@ router.delete("/data", authenticateToken, async (req, res) => {
   try {
     const targetUserId = req.query.studentId && req.user!.role === "admin" ? (req.query.studentId as string) : req.user!.id;
 
-    const profile = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, targetUserId)).get();
+    const [profile] = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, targetUserId)).limit(1);
     if (!profile) {
       return res.status(404).json({ error: "Student profile not found." });
     }
@@ -202,8 +211,7 @@ router.delete("/data", authenticateToken, async (req, res) => {
         biometricConsent: false,
         biometricConsentDate: null,
       })
-      .where(eq(studentProfiles.userId, targetUserId))
-      .run();
+      .where(eq(studentProfiles.userId, targetUserId));
 
     await logAudit(
       req.user!,

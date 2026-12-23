@@ -86,25 +86,24 @@ router.get("/", authenticateToken, async (req, res) => {
       .orderBy(desc(attendanceSessions.startTime));
 
     if (req.user!.role === "faculty") {
-      const results = await query.where(eq(attendanceSessions.facultyId, req.user!.id)).all();
+      const results = await query.where(eq(attendanceSessions.facultyId, req.user!.id));
       return res.json({ sessions: results });
-    } else if (req.user!.role === "admin") {
-      const results = await query.all();
+    } else if (req.user!.role === "admin" || req.user!.role === "owner") {
+      const results = await query;
       return res.json({ sessions: results });
     } else {
       // Student: return sessions for courses the student is enrolled in
       const studentEnrollments = await db
         .select({ courseId: enrollments.courseId })
         .from(enrollments)
-        .where(eq(enrollments.studentId, req.user!.id))
-        .all();
+        .where(eq(enrollments.studentId, req.user!.id));
 
       const enrolledCourseIds = studentEnrollments.map((e) => e.courseId);
       if (enrolledCourseIds.length === 0) {
         return res.json({ sessions: [] });
       }
 
-      const allSessions = await query.all();
+      const allSessions = await query;
       const filtered = allSessions.filter((s) => enrolledCourseIds.includes(s.courseId as string));
       return res.json({ sessions: filtered });
     }
@@ -133,7 +132,7 @@ router.post("/", authenticateToken, requireRole(["faculty", "admin"]), async (re
     }
 
     // Verify course belongs to this faculty (unless admin)
-    const course = await db.select().from(courses).where(eq(courses.id, courseId)).get();
+    const [course] = await db.select().from(courses).where(eq(courses.id, courseId)).limit(1);
     if (!course) {
       return res.status(404).json({ error: "Course not found." });
     }
@@ -143,7 +142,7 @@ router.post("/", authenticateToken, requireRole(["faculty", "admin"]), async (re
     }
 
     // Verify classroom
-    const classroom = await db.select().from(classrooms).where(eq(classrooms.id, classroomId)).get();
+    const [classroom] = await db.select().from(classrooms).where(eq(classrooms.id, classroomId)).limit(1);
     if (!classroom) {
       return res.status(404).json({ error: "Classroom not found." });
     }
@@ -212,7 +211,7 @@ router.post("/", authenticateToken, requireRole(["faculty", "admin"]), async (re
 // Get session details and live status
 router.get("/:id", authenticateToken, async (req, res) => {
   try {
-    const session = await db
+    const [session] = await db
       .select({
         id: attendanceSessions.id,
         sessionCode: attendanceSessions.sessionCode,
@@ -241,8 +240,8 @@ router.get("/:id", authenticateToken, async (req, res) => {
       .from(attendanceSessions)
       .leftJoin(courses, eq(attendanceSessions.courseId, courses.id))
       .leftJoin(classrooms, eq(attendanceSessions.classroomId, classrooms.id))
-      .where(eq(attendanceSessions.id, req.params.id))
-      .get();
+      .where(eq(attendanceSessions.id, String(req.params.id)))
+      .limit(1);
 
     if (!session) {
       return res.status(404).json({ error: "Session not found." });
@@ -257,8 +256,7 @@ router.get("/:id", authenticateToken, async (req, res) => {
       await db
         .update(attendanceSessions)
         .set({ status: "completed" })
-        .where(eq(attendanceSessions.id, session.id))
-        .run();
+        .where(eq(attendanceSessions.id, session.id));
       session.status = "completed";
     }
 
@@ -266,14 +264,12 @@ router.get("/:id", authenticateToken, async (req, res) => {
     const records = await db
       .select()
       .from(attendanceRecords)
-      .where(eq(attendanceRecords.sessionId, session.id))
-      .all();
+      .where(eq(attendanceRecords.sessionId, session.id));
 
     const enrolledStudents = await db
       .select()
       .from(enrollments)
-      .where(eq(enrollments.courseId, session.courseId as string))
-      .all();
+      .where(eq(enrollments.courseId, session.courseId as string));
 
     const counts = {
       totalEnrolled: enrolledStudents.length,
@@ -292,11 +288,11 @@ router.get("/:id", authenticateToken, async (req, res) => {
 // Dynamic QR rotation generator endpoint
 router.get("/:id/qr", authenticateToken, requireRole(["faculty", "admin"]), async (req, res) => {
   try {
-    const session = await db
+    const [session] = await db
       .select()
       .from(attendanceSessions)
-      .where(eq(attendanceSessions.id, req.params.id))
-      .get();
+      .where(eq(attendanceSessions.id, String(req.params.id)))
+      .limit(1);
 
     if (!session) {
       return res.status(404).json({ error: "Session not found." });
@@ -315,18 +311,17 @@ router.get("/:id/qr", authenticateToken, requireRole(["faculty", "admin"]), asyn
       await db
         .update(attendanceSessions)
         .set({ status: "completed" })
-        .where(eq(attendanceSessions.id, session.id))
-        .run();
+        .where(eq(attendanceSessions.id, session.id));
       return res.status(400).json({ error: "Session has expired and ended." });
     }
 
     // Fetch the latest active challenge
-    const latestChallenge = await db
+    const [latestChallenge] = await db
       .select()
       .from(qrChallenges)
       .where(and(eq(qrChallenges.sessionId, session.id), eq(qrChallenges.isRevoked, false)))
       .orderBy(desc(qrChallenges.issuedAt))
-      .get();
+      .limit(1);
 
     const rotationMs = (session.qrRotationSeconds || 20) * 1000;
 
@@ -393,11 +388,11 @@ router.get("/:id/qr", authenticateToken, requireRole(["faculty", "admin"]), asyn
 // Active QR challenge endpoint for student scanning / demo testing verification
 router.get("/:id/active-challenge", authenticateToken, async (req, res) => {
   try {
-    const session = await db
+    const [session] = await db
       .select()
       .from(attendanceSessions)
-      .where(eq(attendanceSessions.id, req.params.id))
-      .get();
+      .where(eq(attendanceSessions.id, String(req.params.id)))
+      .limit(1);
 
     if (!session) {
       return res.status(404).json({ error: "Attendance session not found." });
@@ -412,14 +407,13 @@ router.get("/:id/active-challenge", authenticateToken, async (req, res) => {
       await db
         .update(attendanceSessions)
         .set({ status: "completed" })
-        .where(eq(attendanceSessions.id, session.id))
-        .run();
+        .where(eq(attendanceSessions.id, session.id));
       return res.status(400).json({ error: "Attendance session has expired and closed." });
     }
 
     // If caller is student, verify course enrollment
     if (req.user!.role === "student") {
-      const enrollment = await db
+      const [enrollment] = await db
         .select()
         .from(enrollments)
         .where(
@@ -429,7 +423,7 @@ router.get("/:id/active-challenge", authenticateToken, async (req, res) => {
             eq(enrollments.status, "enrolled")
           )
         )
-        .get();
+        .limit(1);
 
       if (!enrollment) {
         return res.status(403).json({ error: "You are not enrolled in this course section." });
@@ -437,12 +431,12 @@ router.get("/:id/active-challenge", authenticateToken, async (req, res) => {
     }
 
     // Look for active challenge
-    const latestChallenge = await db
+    const [latestChallenge] = await db
       .select()
       .from(qrChallenges)
       .where(and(eq(qrChallenges.sessionId, session.id), eq(qrChallenges.isRevoked, false)))
       .orderBy(desc(qrChallenges.issuedAt))
-      .get();
+      .limit(1);
 
     const rotationMs = (session.qrRotationSeconds || 20) * 1000;
 
@@ -502,11 +496,11 @@ router.get("/:id/active-challenge", authenticateToken, async (req, res) => {
 // End attendance session (Faculty / Admin)
 router.post("/:id/end", authenticateToken, requireRole(["faculty", "admin"]), async (req, res) => {
   try {
-    const session = await db
+    const [session] = await db
       .select()
       .from(attendanceSessions)
-      .where(eq(attendanceSessions.id, req.params.id))
-      .get();
+      .where(eq(attendanceSessions.id, String(req.params.id)))
+      .limit(1);
 
     if (!session) {
       return res.status(404).json({ error: "Session not found." });
@@ -519,15 +513,13 @@ router.post("/:id/end", authenticateToken, requireRole(["faculty", "admin"]), as
     await db
       .update(attendanceSessions)
       .set({ status: "completed" })
-      .where(eq(attendanceSessions.id, session.id))
-      .run();
+      .where(eq(attendanceSessions.id, session.id));
 
     // Revoke pending challenges for this session
     await db
       .update(qrChallenges)
       .set({ isRevoked: true })
-      .where(eq(qrChallenges.sessionId, session.id))
-      .run();
+      .where(eq(qrChallenges.sessionId, session.id));
 
     await logAudit(
       req.user!,
@@ -547,11 +539,11 @@ router.post("/:id/end", authenticateToken, requireRole(["faculty", "admin"]), as
 // Live Session Roster & real-time attendance submissions
 router.get("/:id/roster", authenticateToken, requireRole(["faculty", "admin"]), async (req, res) => {
   try {
-    const session = await db
+    const [session] = await db
       .select()
       .from(attendanceSessions)
-      .where(eq(attendanceSessions.id, req.params.id))
-      .get();
+      .where(eq(attendanceSessions.id, String(req.params.id)))
+      .limit(1);
 
     if (!session) {
       return res.status(404).json({ error: "Session not found." });
@@ -574,15 +566,13 @@ router.get("/:id/roster", authenticateToken, requireRole(["faculty", "admin"]), 
       .from(enrollments)
       .innerJoin(users, eq(enrollments.studentId, users.id))
       .leftJoin(studentProfiles, eq(users.id, studentProfiles.userId))
-      .where(eq(enrollments.courseId, session.courseId))
-      .all();
+      .where(eq(enrollments.courseId, session.courseId));
 
     // Get existing attendance records for this session
     const records = await db
       .select()
       .from(attendanceRecords)
-      .where(eq(attendanceRecords.sessionId, session.id))
-      .all();
+      .where(eq(attendanceRecords.sessionId, session.id));
 
     const recordMap = new Map<string, typeof records[0]>();
     records.forEach((r) => recordMap.set(r.studentId, r));

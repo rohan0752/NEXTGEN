@@ -5,12 +5,22 @@ import { db } from "../db/index.js";
 import { users, auditLogs } from "../db/schema.js";
 import { eq } from "drizzle-orm";
 
-const JWT_SECRET = process.env.JWT_SECRET || "campusverify-hackathon-secure-session-key-2026";
+const isProd = process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
+const JWT_SECRET =
+  process.env.JWT_SECRET ||
+  (isProd ? "" : "campusverify-dev-local-session-key-change-in-prod");
+
+function getJwtSecret(): string {
+  if (!JWT_SECRET) {
+    throw new Error("JWT_SECRET environment variable is required in production.");
+  }
+  return JWT_SECRET;
+}
 
 export interface AuthUser {
   id: string;
   email: string;
-  role: "student" | "faculty" | "admin";
+  role: "student" | "faculty" | "admin" | "owner";
   fullName: string;
 }
 
@@ -30,7 +40,7 @@ export function generateToken(user: AuthUser): string {
       role: user.role,
       fullName: user.fullName,
     },
-    JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: "12h" }
   );
 }
@@ -58,12 +68,12 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
 
     let decoded: AuthUser;
     try {
-      decoded = jwt.verify(token, JWT_SECRET) as AuthUser;
+      decoded = jwt.verify(token, getJwtSecret()) as AuthUser;
     } catch (primaryErr) {
       // If header token was invalid/expired but a cookie exists (or vice versa), try fallback
       if (req.cookies?.token && token !== req.cookies.token) {
         try {
-          decoded = jwt.verify(req.cookies.token, JWT_SECRET) as AuthUser;
+          decoded = jwt.verify(req.cookies.token, getJwtSecret()) as AuthUser;
         } catch {
           return res.status(401).json({ error: "Invalid or expired session. Please sign in again." });
         }
@@ -73,7 +83,7 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
     }
 
     // Check user still exists and is active
-    const userRecord = await db.select().from(users).where(eq(users.id, decoded.id)).get();
+    const [userRecord] = await db.select().from(users).where(eq(users.id, decoded.id)).limit(1);
     if (!userRecord || userRecord.status !== "active") {
       return res.status(401).json({ error: "User account suspended or not found." });
     }
@@ -81,7 +91,7 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
     req.user = {
       id: userRecord.id,
       email: userRecord.email,
-      role: userRecord.role as "student" | "faculty" | "admin",
+      role: userRecord.role as "student" | "faculty" | "admin" | "owner",
       fullName: userRecord.fullName,
     };
 
@@ -91,12 +101,12 @@ export async function authenticateToken(req: Request, res: Response, next: NextF
   }
 }
 
-export function requireRole(allowedRoles: Array<"student" | "faculty" | "admin">) {
+export function requireRole(allowedRoles: Array<"student" | "faculty" | "admin" | "owner">) {
   return (req: Request, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({ error: "Authentication required." });
     }
-    if (!allowedRoles.includes(req.user.role)) {
+    if (req.user.role !== "owner" && !allowedRoles.includes(req.user.role)) {
       return res.status(403).json({
         error: "Forbidden. You do not have permission to access this resource.",
       });

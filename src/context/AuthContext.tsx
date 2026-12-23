@@ -8,7 +8,16 @@ interface AuthContextType {
   isLoading: boolean;
   demoAccounts: DemoAccount[];
   login: (email: string, password: string) => Promise<void>;
-  register: (fullName: string, email: string, password: string, role?: string) => Promise<void>;
+  register: (data: {
+    fullName: string;
+    email: string;
+    password: string;
+    confirmPassword: string;
+    studentIdNumber?: string;
+    department?: string;
+    section?: string;
+    academicYear?: string;
+  }) => Promise<void>;
   quickLogin: (account: DemoAccount) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -71,8 +80,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const register = async (fullName: string, email: string, password: string, role: string = "student") => {
-    const res = await api.auth.register({ fullName, email, password, role });
+  const register = async (data: {
+    fullName: string;
+    email: string;
+    password: string;
+    confirmPassword: string;
+    studentIdNumber?: string;
+    department?: string;
+    section?: string;
+    academicYear?: string;
+  }) => {
+    const res = await api.auth.register(data);
     if (res && res.token && res.user) {
       localStorage.setItem("campusverify_token", res.token);
       setToken(res.token);

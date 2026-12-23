@@ -24,8 +24,7 @@ router.get("/", authenticateToken, async (req, res) => {
         isActive: courses.isActive,
       })
       .from(courses)
-      .leftJoin(users, eq(courses.facultyId, users.id))
-      .all();
+      .leftJoin(users, eq(courses.facultyId, users.id));
 
     if (req.user!.role === "faculty") {
       const myCourses = allCourses.filter((c) => c.facultyId === req.user!.id);
@@ -36,8 +35,7 @@ router.get("/", authenticateToken, async (req, res) => {
       const studentEnrollments = await db
         .select({ courseId: enrollments.courseId })
         .from(enrollments)
-        .where(eq(enrollments.studentId, req.user!.id))
-        .all();
+        .where(eq(enrollments.studentId, req.user!.id));
 
       const enrolledIds = new Set(studentEnrollments.map((e) => e.courseId));
       const myCourses = allCourses.filter((c) => enrolledIds.has(c.id));
@@ -54,7 +52,7 @@ router.get("/", authenticateToken, async (req, res) => {
 // Get single course details with enrolled students
 router.get("/:id", authenticateToken, async (req, res) => {
   try {
-    const course = await db
+    const [course] = await db
       .select({
         id: courses.id,
         code: courses.code,
@@ -69,8 +67,8 @@ router.get("/:id", authenticateToken, async (req, res) => {
       })
       .from(courses)
       .leftJoin(users, eq(courses.facultyId, users.id))
-      .where(eq(courses.id, req.params.id))
-      .get();
+      .where(eq(courses.id, String(req.params.id)))
+      .limit(1);
 
     if (!course) {
       return res.status(404).json({ error: "Course not found." });
@@ -90,8 +88,7 @@ router.get("/:id", authenticateToken, async (req, res) => {
       .from(enrollments)
       .innerJoin(users, eq(enrollments.studentId, users.id))
       .leftJoin(studentProfiles, eq(users.id, studentProfiles.userId))
-      .where(eq(enrollments.courseId, course.id))
-      .all();
+      .where(eq(enrollments.courseId, course.id));
 
     res.json({ course, students });
   } catch (err: any) {
@@ -134,9 +131,10 @@ router.post("/", authenticateToken, requireRole(["admin"]), async (req, res) => 
 // Admin: Update course
 router.put("/:id", authenticateToken, requireRole(["admin"]), async (req, res) => {
   try {
+    const courseId = String(req.params.id);
     const { code, name, department, section, facultyId, credits, isActive } = req.body;
 
-    const existing = await db.select().from(courses).where(eq(courses.id, req.params.id)).get();
+    const [existing] = await db.select().from(courses).where(eq(courses.id, courseId)).limit(1);
     if (!existing) {
       return res.status(404).json({ error: "Course not found." });
     }
@@ -152,10 +150,9 @@ router.put("/:id", authenticateToken, requireRole(["admin"]), async (req, res) =
         credits: credits !== undefined ? Number(credits) : existing.credits,
         isActive: isActive !== undefined ? Boolean(isActive) : existing.isActive,
       })
-      .where(eq(courses.id, req.params.id))
-      .run();
+      .where(eq(courses.id, courseId));
 
-    await logAudit(req.user!, "COURSE_UPDATE", "Course", req.params.id, `Updated course details for ${existing.code}.`, req);
+    await logAudit(req.user!, "COURSE_UPDATE", "Course", courseId, `Updated course details for ${existing.code}.`, req);
 
     res.json({ success: true, message: "Course updated successfully." });
   } catch (err: any) {
@@ -167,17 +164,17 @@ router.put("/:id", authenticateToken, requireRole(["admin"]), async (req, res) =
 router.post("/:id/enroll", authenticateToken, requireRole(["admin", "faculty"]), async (req, res) => {
   try {
     const { studentId } = req.body;
-    const courseId = req.params.id;
+    const courseId = String(req.params.id);
 
     if (!studentId) {
       return res.status(400).json({ error: "Student ID is required." });
     }
 
-    const existingEnrollment = await db
+    const [existingEnrollment] = await db
       .select()
       .from(enrollments)
       .where(and(eq(enrollments.courseId, courseId), eq(enrollments.studentId, studentId)))
-      .get();
+      .limit(1);
 
     if (existingEnrollment) {
       return res.status(400).json({ error: "Student is already enrolled in this course." });

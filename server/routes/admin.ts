@@ -24,15 +24,15 @@ router.use(authenticateToken, requireRole(["admin"]));
 // Dashboard System Stats
 router.get("/stats", async (req, res) => {
   try {
-    const allUsers = await db.select().from(users).all();
+    const allUsers = await db.select().from(users);
     const studentsCount = allUsers.filter((u) => u.role === "student").length;
     const facultyCount = allUsers.filter((u) => u.role === "faculty").length;
 
-    const allCourses = await db.select().from(courses).all();
-    const allSessions = await db.select().from(attendanceSessions).all();
+    const allCourses = await db.select().from(courses);
+    const allSessions = await db.select().from(attendanceSessions);
     const activeSessionsCount = allSessions.filter((s) => s.status === "active").length;
 
-    const allRecords = await db.select().from(attendanceRecords).all();
+    const allRecords = await db.select().from(attendanceRecords);
     const presentCount = allRecords.filter((r) => r.status === "present").length;
     const lateCount = allRecords.filter((r) => r.status === "late").length;
     const pendingCount = allRecords.filter((r) => r.status === "pending_review").length;
@@ -42,8 +42,7 @@ router.get("/stats", async (req, res) => {
       .select()
       .from(auditLogs)
       .orderBy(desc(auditLogs.createdAt))
-      .limit(10)
-      .all();
+      .limit(10);
 
     res.json({
       metrics: {
@@ -71,10 +70,10 @@ router.get("/users", async (req, res) => {
     const roleFilter = req.query.role as string;
     const search = req.query.search ? String(req.query.search).toLowerCase() : "";
 
-    const userList = await db.select().from(users).orderBy(desc(users.createdAt)).all();
+    const userList = await db.select().from(users).orderBy(desc(users.createdAt));
 
-    const studentList = await db.select().from(studentProfiles).all();
-    const facultyList = await db.select().from(facultyProfiles).all();
+    const studentList = await db.select().from(studentProfiles);
+    const facultyList = await db.select().from(facultyProfiles);
 
     const studentMap = new Map(studentList.map((s) => [s.userId, s]));
     const facultyMap = new Map(facultyList.map((f) => [f.userId, f]));
@@ -95,7 +94,7 @@ router.get("/users", async (req, res) => {
       };
     });
 
-    if (roleFilter && ["student", "faculty", "admin"].includes(roleFilter)) {
+    if (roleFilter && ["student", "faculty", "admin", "owner"].includes(roleFilter)) {
       results = results.filter((u) => u.role === roleFilter);
     }
 
@@ -134,8 +133,22 @@ router.post("/users", async (req, res) => {
       return res.status(400).json({ error: "Email, password, role, and full name are required." });
     }
 
+    if (role === "owner") {
+      return res.status(403).json({ error: "Owner accounts can only be provisioned via trusted server configuration." });
+    }
+
+    if (!["student", "faculty", "admin"].includes(role)) {
+      return res.status(400).json({ error: "Role must be 'student', 'faculty', or 'admin'." });
+    }
+
+    if (role === "admin" && req.user!.role !== "owner") {
+      return res.status(403).json({
+        error: "Forbidden: Only the project owner can provision administrator accounts.",
+      });
+    }
+
     const normalizedEmail = email.toLowerCase().trim();
-    const existing = await db.select().from(users).where(eq(users.email, normalizedEmail)).get();
+    const [existing] = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
     if (existing) {
       return res.status(400).json({ error: "A user with this email address already exists." });
     }
@@ -203,7 +216,8 @@ router.put("/users/:id/status", async (req, res) => {
       return res.status(400).json({ error: "Status must be 'active' or 'suspended'." });
     }
 
-    const user = await db.select().from(users).where(eq(users.id, req.params.id)).get();
+    const targetUserId = String(req.params.id);
+    const [user] = await db.select().from(users).where(eq(users.id, targetUserId)).limit(1);
     if (!user) {
       return res.status(404).json({ error: "User not found." });
     }
@@ -212,11 +226,14 @@ router.put("/users/:id/status", async (req, res) => {
       return res.status(400).json({ error: "You cannot suspend your own administrative account." });
     }
 
+    if (user.role === "owner" && req.user!.role !== "owner") {
+      return res.status(403).json({ error: "Forbidden: Only the owner can modify the owner account." });
+    }
+
     await db
       .update(users)
       .set({ status, updatedAt: new Date().toISOString() })
-      .where(eq(users.id, req.params.id))
-      .run();
+      .where(eq(users.id, targetUserId));
 
     await logAudit(
       req.user!,
@@ -241,8 +258,7 @@ router.get("/audit-logs", async (req, res) => {
       .select()
       .from(auditLogs)
       .orderBy(desc(auditLogs.createdAt))
-      .limit(limit)
-      .all();
+      .limit(limit);
 
     res.json({ logs });
   } catch (err: any) {
@@ -253,7 +269,7 @@ router.get("/audit-logs", async (req, res) => {
 // System Settings
 router.get("/settings", async (req, res) => {
   try {
-    const settingsList = await db.select().from(systemSettings).all();
+    const settingsList = await db.select().from(systemSettings);
     const settingsObj: Record<string, string> = {};
     settingsList.forEach((s) => {
       settingsObj[s.key] = s.value;
@@ -280,8 +296,7 @@ router.put("/settings", async (req, res) => {
       .onConflictDoUpdate({
         target: systemSettings.key,
         set: { value: String(value), updatedAt: now },
-      })
-      .run();
+      });
 
     await logAudit(
       req.user!,

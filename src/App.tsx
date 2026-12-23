@@ -9,6 +9,15 @@ import { ShieldCheck } from "lucide-react";
 
 const AppContent: React.FC = () => {
   const { user, isLoading } = useAuth();
+  const [ownerDashboard, setOwnerDashboard] = React.useState<"admin" | "faculty" | "student">(() => {
+    const saved = sessionStorage.getItem("campusverify_owner_view");
+    return saved === "faculty" || saved === "student" ? saved : "admin";
+  });
+
+  const handleSwitchDashboard = (role: "admin" | "faculty" | "student") => {
+    setOwnerDashboard(role);
+    sessionStorage.setItem("campusverify_owner_view", role);
+  };
 
   // Capture scanned QR query parameters into sessionStorage so they survive login
   React.useEffect(() => {
@@ -41,14 +50,19 @@ const AppContent: React.FC = () => {
     return <Login />;
   }
 
+  const activeRole = user.role === "owner" ? ownerDashboard : user.role;
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-12">
-      <Navbar />
+      <Navbar
+        activeDashboard={ownerDashboard}
+        onSwitchDashboard={handleSwitchDashboard}
+      />
 
       <main>
-        {user.role === "student" && <StudentDashboard />}
-        {user.role === "faculty" && <FacultyDashboard />}
-        {user.role === "admin" && <AdminDashboard />}
+        {activeRole === "student" && <StudentDashboard />}
+        {activeRole === "faculty" && <FacultyDashboard />}
+        {activeRole === "admin" && <AdminDashboard />}
       </main>
     </div>
   );

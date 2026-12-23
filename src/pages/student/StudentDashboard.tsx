@@ -560,7 +560,11 @@ export const StudentDashboard: React.FC = () => {
           : undefined,
         face: requireFaceCheck
           ? {
-              descriptor: Array.from({ length: 128 }, () => Math.random() * 0.1),
+              error:
+                cameraError ||
+                (capturedPhoto
+                  ? "Webcam snapshot captured (biometric model matching not active; routed for review)."
+                  : "No camera snapshot captured."),
             }
           : undefined,
         deviceFingerprint: navigator.userAgent.substring(0, 50),

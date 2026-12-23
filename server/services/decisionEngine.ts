@@ -67,32 +67,32 @@ export async function processAttendanceAttempt(
   const now = new Date();
   const nowIso = now.toISOString();
 
-  // 1. Validate Student
-  const student = await db.select().from(users).where(eq(users.id, studentId)).get();
-  if (!student || student.role !== "student" || student.status !== "active") {
+  // 1. Validate Student (or Owner testing student flow)
+  const [student] = await db.select().from(users).where(eq(users.id, studentId)).limit(1);
+  if (!student || (student.role !== "student" && student.role !== "owner") || student.status !== "active") {
     return { success: false, error: "Invalid or inactive student account." };
   }
 
-  const profile = await db
+  const [profile] = await db
     .select()
     .from(studentProfiles)
     .where(eq(studentProfiles.userId, studentId))
-    .get();
+    .limit(1);
 
   // 2. Find and Validate Attendance Session
   let session: typeof attendanceSessions.$inferSelect | undefined;
   if (inputSessionId) {
-    session = await db
+    [session] = await db
       .select()
       .from(attendanceSessions)
       .where(eq(attendanceSessions.id, inputSessionId))
-      .get();
+      .limit(1);
   } else if (inputSessionCode) {
-    session = await db
+    [session] = await db
       .select()
       .from(attendanceSessions)
       .where(eq(attendanceSessions.sessionCode, inputSessionCode.trim().toUpperCase()))
-      .get();
+      .limit(1);
   }
 
   if (!session) {
@@ -111,8 +111,7 @@ export async function processAttendanceAttempt(
     await db
       .update(attendanceSessions)
       .set({ status: "completed" })
-      .where(eq(attendanceSessions.id, session.id))
-      .run();
+      .where(eq(attendanceSessions.id, session.id));
 
     return {
       success: false,
@@ -121,7 +120,7 @@ export async function processAttendanceAttempt(
   }
 
   // 3. Verify Course Enrollment
-  const enrollment = await db
+  const [enrollment] = await db
     .select()
     .from(enrollments)
     .where(
@@ -131,7 +130,7 @@ export async function processAttendanceAttempt(
         eq(enrollments.status, "enrolled")
       )
     )
-    .get();
+    .limit(1);
 
   if (!enrollment) {
     await db.insert(verificationAttempts).values({
@@ -152,7 +151,7 @@ export async function processAttendanceAttempt(
   }
 
   // 4. Duplicate Check - atomic verification
-  const existingRecord = await db
+  const [existingRecord] = await db
     .select()
     .from(attendanceRecords)
     .where(
@@ -161,7 +160,7 @@ export async function processAttendanceAttempt(
         eq(attendanceRecords.studentId, studentId)
       )
     )
-    .get();
+    .limit(1);
 
   if (existingRecord) {
     return {
@@ -174,7 +173,7 @@ export async function processAttendanceAttempt(
   // 5. QR Challenge Validation
   let qrValid = false;
   if (challengeToken) {
-    const challenge = await db
+    const [challenge] = await db
       .select()
       .from(qrChallenges)
       .where(
@@ -184,7 +183,7 @@ export async function processAttendanceAttempt(
           eq(qrChallenges.isRevoked, false)
         )
       )
-      .get();
+      .limit(1);
 
     if (!challenge) {
       await db.insert(verificationAttempts).values({
@@ -263,11 +262,11 @@ export async function processAttendanceAttempt(
   let accuracyMeters: number | null = null;
 
   if (session.requireLocation) {
-    const classroom = await db
+    const [classroom] = await db
       .select()
       .from(classrooms)
       .where(eq(classrooms.id, session.classroomId))
-      .get();
+      .limit(1);
 
     if (classroom) {
       if (location?.error || location?.latitude == null || location?.longitude == null) {
@@ -372,8 +371,7 @@ export async function processAttendanceAttempt(
           eq(attendanceRecords.sessionId, session.id),
           eq(attendanceRecords.deviceFingerprint, deviceFingerprint)
         )
-      )
-      .all();
+      );
 
     if (priorAttemptsOnSameDevice.length > 0) {
       flaggedReasons.push("SHARED_DEVICE_DETECTED");
@@ -422,7 +420,12 @@ export async function processAttendanceAttempt(
   try {
     await db.insert(attendanceRecords).values(newRecord);
   } catch (err: any) {
-    if (err.message?.includes("UNIQUE") || err.message?.includes("session_student_unique_idx")) {
+    if (
+      err.code === "23505" ||
+      err.message?.includes("UNIQUE") ||
+      err.message?.includes("duplicate key") ||
+      err.message?.includes("session_student_unique_idx")
+    ) {
       return {
         success: false,
         error: "Simultaneous duplicate submission blocked. Attendance has already been saved.",

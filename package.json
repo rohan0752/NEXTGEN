@@ -12,6 +12,7 @@
     "server": "tsx watch server/index.ts",
     "start": "tsx server/index.ts",
     "seed": "tsx server/db/seed.ts",
+    "migrate:supabase": "node scripts/migrate-sqlite-to-supabase.mjs",
     "test": "node server/tests/attendance.test.mjs"
   },
   "keywords": [],
@@ -20,6 +21,8 @@
   "type": "module",
   "dependencies": {
     "@libsql/client": "^0.18.0",
+    "@supabase/supabase-js": "^2.120.1",
+    "@types/pg": "^8.23.1",
     "@vladmandic/face-api": "^1.7.15",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
@@ -32,6 +35,7 @@
     "jsonwebtoken": "^9.0.3",
     "lucide-react": "^1.55.0",
     "multer": "^2.4.0",
+    "pg": "^8.23.1",
     "qrcode.react": "^4.2.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

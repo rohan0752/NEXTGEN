@@ -3,15 +3,18 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../db/index.js";
-import { users, studentProfiles, facultyProfiles, courses, enrollments } from "../db/schema.js";
-import { eq } from "drizzle-orm";
+import { users, studentProfiles, facultyProfiles, courses, enrollments, passwordResetTokens } from "../db/schema.js";
+import { eq, and, isNull, gt } from "drizzle-orm";
 import { generateToken, authenticateToken, logAudit } from "../middleware/auth.js";
 import { authLimiter } from "../middleware/rateLimiter.js";
 
 const router = Router();
 
-// Demo accounts endpoint for hackathon judges & testers
+// Demo accounts endpoint (disabled in production to avoid exposing test credentials)
 router.get("/demo-accounts", (req, res) => {
+  if (process.env.NODE_ENV === "production" || process.env.VERCEL === "1") {
+    return res.json({ accounts: [] });
+  }
   res.json({
     accounts: [
       {
@@ -50,10 +53,20 @@ router.get("/demo-accounts", (req, res) => {
   });
 });
 
-// Register new institutional user
+// Register new student account (public registration is strictly Student-only)
 router.post("/register", authLimiter, async (req, res) => {
   try {
-    const { fullName, email, password, role = "student" } = req.body || {};
+    const {
+      fullName,
+      email,
+      password,
+      confirmPassword,
+      role = "student",
+      studentIdNumber: inputStudentId,
+      department = "Computer Science & Engineering",
+      section = "A",
+      academicYear = "2025-2026",
+    } = req.body || {};
 
     if (!fullName || !fullName.trim()) {
       return res.status(400).json({ error: "Full name is required." });
@@ -63,21 +76,47 @@ router.post("/register", authLimiter, async (req, res) => {
       return res.status(400).json({ error: "Institutional email is required." });
     }
 
-    if (!password || password.length < 6) {
-      return res.status(400).json({ error: "Password must be at least 6 characters long." });
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(email.trim())) {
+      return res.status(400).json({ error: "Please enter a valid email address." });
     }
 
-    if (role === "admin") {
-      return res.status(403).json({ error: "Administrator accounts cannot be self-registered. Please contact IT Administration." });
+    if (!password || password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+      return res.status(400).json({
+        error: "Password must be at least 8 characters long and include both letters and numbers.",
+      });
     }
 
-    const userRole = role === "faculty" ? "faculty" : "student";
+    if (confirmPassword !== undefined && password !== confirmPassword) {
+      return res.status(400).json({ error: "Password and confirm password do not match." });
+    }
+
+    if (role !== "student") {
+      return res.status(403).json({
+        error: "Public registration is restricted to Student accounts. Faculty and Administrator accounts must be provisioned by Administration.",
+      });
+    }
+
+    const userRole = "student";
     const normalizedEmail = email.toLowerCase().trim();
 
     // Check if user already exists
-    const existingUser = await db.select().from(users).where(eq(users.email, normalizedEmail)).get();
+    const [existingUser] = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
     if (existingUser) {
       return res.status(409).json({ error: "An account with this institutional email already exists. Please sign in." });
+    }
+
+    const finalStudentId = inputStudentId?.trim()
+      ? inputStudentId.trim().toUpperCase()
+      : "STU-" + crypto.randomBytes(3).toString("hex").toUpperCase();
+
+    const [existingStudentId] = await db
+      .select()
+      .from(studentProfiles)
+      .where(eq(studentProfiles.studentIdNumber, finalStudentId))
+      .limit(1);
+    if (existingStudentId) {
+      return res.status(409).json({ error: "This Student ID / enrollment number is already registered." });
     }
 
     // Securely hash password with bcrypt (10 salt rounds)
@@ -89,63 +128,42 @@ router.post("/register", authLimiter, async (req, res) => {
       id: userId,
       email: normalizedEmail,
       passwordHash,
-      role: userRole as any,
+      role: userRole,
       fullName: fullName.trim(),
       status: "active",
       createdAt: now,
       updatedAt: now,
     });
 
-    let profile: any = null;
+    await db.insert(studentProfiles).values({
+      userId,
+      studentIdNumber: finalStudentId,
+      department: department.trim() || "Computer Science & Engineering",
+      section: section.trim() || "A",
+      academicYear: academicYear.trim() || "2025-2026",
+      biometricConsent: false,
+      createdAt: now,
+    });
 
-    if (userRole === "student") {
-      const studentIdNumber = "STU-" + crypto.randomBytes(3).toString("hex").toUpperCase();
-      await db.insert(studentProfiles).values({
-        userId,
-        studentIdNumber,
-        department: "Computer Science & Engineering",
-        section: "A",
-        academicYear: "2024-2025",
-        biometricConsent: false,
-        createdAt: now,
+    const profile = {
+      userId,
+      studentIdNumber: finalStudentId,
+      department: department.trim() || "Computer Science & Engineering",
+      section: section.trim() || "A",
+      academicYear: academicYear.trim() || "2025-2026",
+      biometricConsent: false,
+    };
+
+    // Auto-enroll into available courses so new student can immediately participate in sessions
+    const allCourses = await db.select().from(courses);
+    for (const course of allCourses) {
+      await db.insert(enrollments).values({
+        id: uuidv4(),
+        courseId: course.id,
+        studentId: userId,
+        enrolledAt: now,
+        status: "enrolled",
       });
-
-      profile = {
-        userId,
-        studentIdNumber,
-        department: "Computer Science & Engineering",
-        section: "A",
-        academicYear: "2024-2025",
-        biometricConsent: false,
-      };
-
-      // Auto-enroll into available courses so new student can immediately participate in sessions
-      const allCourses = await db.select().from(courses).all();
-      for (const course of allCourses) {
-        await db.insert(enrollments).values({
-          id: uuidv4(),
-          courseId: course.id,
-          studentId: userId,
-          enrolledAt: now,
-          status: "enrolled",
-        });
-      }
-    } else if (userRole === "faculty") {
-      const employeeId = "FAC-" + crypto.randomBytes(3).toString("hex").toUpperCase();
-      await db.insert(facultyProfiles).values({
-        userId,
-        employeeId,
-        department: "Computer Science & Engineering",
-        officeLocation: "Turing Hall Room 301",
-        createdAt: now,
-      });
-
-      profile = {
-        userId,
-        employeeId,
-        department: "Computer Science & Engineering",
-        officeLocation: "Turing Hall Room 301",
-      };
     }
 
     const token = generateToken({
@@ -199,31 +217,31 @@ router.post("/login", authLimiter, async (req, res) => {
 
     const inputIdentifier = email.trim();
     const normalizedEmail = inputIdentifier.toLowerCase();
-    let user = await db.select().from(users).where(eq(users.email, normalizedEmail)).get();
+    let [user] = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
 
     if (!user) {
       // Check if student ID number was entered
-      const studentProf = await db
+      const [studentProf] = await db
         .select()
         .from(studentProfiles)
         .where(eq(studentProfiles.studentIdNumber, inputIdentifier.toUpperCase()))
-        .get();
+        .limit(1);
 
       if (studentProf) {
-        user = await db.select().from(users).where(eq(users.id, studentProf.userId)).get();
+        [user] = await db.select().from(users).where(eq(users.id, studentProf.userId)).limit(1);
       }
     }
 
     if (!user) {
       // Check if faculty employee ID was entered
-      const facultyProf = await db
+      const [facultyProf] = await db
         .select()
         .from(facultyProfiles)
         .where(eq(facultyProfiles.employeeId, inputIdentifier.toUpperCase()))
-        .get();
+        .limit(1);
 
       if (facultyProf) {
-        user = await db.select().from(users).where(eq(users.id, facultyProf.userId)).get();
+        [user] = await db.select().from(users).where(eq(users.id, facultyProf.userId)).limit(1);
       }
     }
 
@@ -256,10 +274,10 @@ router.post("/login", authLimiter, async (req, res) => {
 
     // Fetch profile
     let profile: any = null;
-    if (user.role === "student") {
-      profile = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, user.id)).get();
+    if (user.role === "student" || user.role === "owner") {
+      [profile] = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, user.id)).limit(1);
     } else if (user.role === "faculty") {
-      profile = await db.select().from(facultyProfiles).where(eq(facultyProfiles.userId, user.id)).get();
+      [profile] = await db.select().from(facultyProfiles).where(eq(facultyProfiles.userId, user.id)).limit(1);
     }
 
     await logAudit(
@@ -291,16 +309,16 @@ router.post("/login", authLimiter, async (req, res) => {
 // Current User Session
 router.get("/me", authenticateToken, async (req, res) => {
   try {
-    const user = await db.select().from(users).where(eq(users.id, req.user!.id)).get();
+    const [user] = await db.select().from(users).where(eq(users.id, req.user!.id)).limit(1);
     if (!user) {
       return res.status(404).json({ error: "User not found." });
     }
 
     let profile: any = null;
-    if (user.role === "student") {
-      profile = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, user.id)).get();
+    if (user.role === "student" || user.role === "owner") {
+      [profile] = await db.select().from(studentProfiles).where(eq(studentProfiles.userId, user.id)).limit(1);
     } else if (user.role === "faculty") {
-      profile = await db.select().from(facultyProfiles).where(eq(facultyProfiles.userId, user.id)).get();
+      [profile] = await db.select().from(facultyProfiles).where(eq(facultyProfiles.userId, user.id)).limit(1);
     }
 
     res.json({
@@ -321,6 +339,128 @@ router.get("/me", authenticateToken, async (req, res) => {
 router.post("/logout", (req, res) => {
   res.clearCookie("token");
   res.json({ success: true, message: "Signed out successfully." });
+});
+
+// Request Password Reset Token (valid for 15 minutes)
+router.post("/forgot-password", authLimiter, async (req, res) => {
+  try {
+    const { email } = req.body || {};
+    if (!email || !email.trim()) {
+      return res.status(400).json({ error: "Please enter your institutional email address." });
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+    const [user] = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
+
+    if (user && user.status === "active") {
+      const rawToken = crypto.randomBytes(24).toString("hex");
+      const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + 15 * 60 * 1000).toISOString();
+
+      await db.insert(passwordResetTokens).values({
+        id: uuidv4(),
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+        usedAt: null,
+        createdAt: now.toISOString(),
+      });
+
+      await logAudit(
+        { id: user.id, email: user.email, role: user.role as any, fullName: user.fullName },
+        "PASSWORD_RESET_REQUESTED",
+        "User",
+        user.id,
+        "Password reset token issued (15m expiry).",
+        req
+      );
+
+      if (process.env.NODE_ENV !== "production" && process.env.VERCEL !== "1") {
+        console.info(`[DEV ONLY] Password reset token for ${normalizedEmail}: ${rawToken}`);
+      }
+    }
+
+    // Always return generic success message to prevent email enumeration
+    res.json({
+      success: true,
+      message:
+        "If an active account exists for that email, a password reset token has been generated. Contact your administrator if email delivery is not yet configured.",
+    });
+  } catch (err: any) {
+    console.error("Forgot password error:", err);
+    res.status(500).json({ error: "Failed to process password reset request." });
+  }
+});
+
+// Complete Password Reset using token
+router.post("/reset-password", authLimiter, async (req, res) => {
+  try {
+    const { token, newPassword, confirmPassword } = req.body || {};
+
+    if (!token || !token.trim()) {
+      return res.status(400).json({ error: "Reset token is required." });
+    }
+
+    if (!newPassword || newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      return res.status(400).json({
+        error: "New password must be at least 8 characters long and include both letters and numbers.",
+      });
+    }
+
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+      return res.status(400).json({ error: "Passwords do not match." });
+    }
+
+    const tokenHash = crypto.createHash("sha256").update(token.trim()).digest("hex");
+    const nowIso = new Date().toISOString();
+
+    const [resetRecord] = await db
+      .select()
+      .from(passwordResetTokens)
+      .where(
+        and(
+          eq(passwordResetTokens.tokenHash, tokenHash),
+          isNull(passwordResetTokens.usedAt),
+          gt(passwordResetTokens.expiresAt, nowIso)
+        )
+      )
+      .limit(1);
+
+    if (!resetRecord) {
+      return res.status(400).json({ error: "Invalid or expired password reset token." });
+    }
+
+    const [user] = await db.select().from(users).where(eq(users.id, resetRecord.userId)).limit(1);
+    if (!user || user.status !== "active") {
+      return res.status(400).json({ error: "Account is unavailable or suspended." });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await db
+      .update(users)
+      .set({ passwordHash, updatedAt: nowIso })
+      .where(eq(users.id, user.id));
+
+    await db
+      .update(passwordResetTokens)
+      .set({ usedAt: nowIso })
+      .where(eq(passwordResetTokens.id, resetRecord.id));
+
+    await logAudit(
+      { id: user.id, email: user.email, role: user.role as any, fullName: user.fullName },
+      "PASSWORD_RESET_COMPLETED",
+      "User",
+      user.id,
+      "User completed password reset via token.",
+      req
+    );
+
+    res.json({ success: true, message: "Password updated successfully. You may now sign in." });
+  } catch (err: any) {
+    console.error("Reset password error:", err);
+    res.status(500).json({ error: "Failed to reset password." });
+  }
 });
 
 export default router;

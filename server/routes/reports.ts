@@ -35,9 +35,9 @@ router.get("/summary", authenticateToken, requireRole(["faculty", "admin"]), asy
 
     let records: any[] = [];
     if (req.user!.role === "faculty") {
-      records = await query.where(eq(courses.facultyId, req.user!.id)).all();
+      records = await query.where(eq(courses.facultyId, req.user!.id));
     } else {
-      records = await query.all();
+      records = await query;
     }
 
     // 1. Status breakdown
@@ -147,9 +147,9 @@ router.get("/export-csv", authenticateToken, requireRole(["faculty", "admin"]), 
 
     let rows: any[] = [];
     if (req.user!.role === "faculty") {
-      rows = await query.where(eq(courses.facultyId, req.user!.id)).all();
+      rows = await query.where(eq(courses.facultyId, req.user!.id));
     } else {
-      rows = await query.all();
+      rows = await query;
     }
 
     if (courseIdFilter) {
